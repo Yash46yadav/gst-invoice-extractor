@@ -1,0 +1,85 @@
+x-backend-environment: &backend-environment
+  DATABASE_URL: postgresql+psycopg://gst:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD}@postgres:5432/gst
+  REDIS_URL: redis://redis:6379/0
+  S3_ENDPOINT: http://minio:9000
+  CLAM_HOST: scanner
+  CLAM_PORT: "3310"
+  SMTP_HOST: mail
+  SMTP_PORT: "1025"
+  WEB_ORIGIN: http://127.0.0.1:8081
+  COOKIE_SECURE: "false"
+
+x-backend-worker: &backend-worker
+  image: gst-api:latest
+  pull_policy: never
+  env_file:
+    - .env
+  environment: *backend-environment
+  depends_on:
+    api:
+      condition: service_healthy
+
+services:
+  api:
+    image: gst-api:latest
+    build:
+      context: .
+      dockerfile: backend/Dockerfile
+    env_file:
+      - .env
+    environment: *backend-environment
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_started
+      minio:
+        condition: service_started
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - "from urllib.request import urlopen; urlopen('http://127.0.0.1:8000/ready', timeout=3).close()"
+      interval: 5s
+      timeout: 4s
+      retries: 12
+      start_period: 10s
+
+  web:
+    build:
+      context: ./frontend
+    depends_on:
+      api:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:8081:80"
+
+  scan-worker:
+    <<: *backend-worker
+    depends_on:
+      api:
+        condition: service_healthy
+      scanner:
+        condition: service_started
+    command:
+      - python
+      - -m
+      - celery
+      - -A
+      - backend.app.workers.tasks:celery_app
+      - worker
+      - --pool=solo
+      - --concurrency=1
+      - --loglevel=INFO
+      - --without-gossip
+      - --without-mingle
+      - --hostname=scan@%h
+
+  scan-relay:
+    <<: *backend-worker
+    command: ["python", "-m", "backend.app.workers.relay"]
+
+  purge-scheduler:
+    <<: *backend-worker
+    command: ["python", "-m", "backend.app.workers.purge_scheduler"]

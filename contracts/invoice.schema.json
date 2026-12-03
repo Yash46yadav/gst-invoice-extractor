@@ -1,0 +1,120 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "GST purchase invoice draft v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version", "invoice_no", "invoice_date", "currency", "seller",
+    "buyer", "place_of_supply_state_code", "supply_context", "items", "totals"
+  ],
+  "properties": {
+    "schema_version": { "const": "1.0" },
+    "invoice_no": { "$ref": "#/$defs/text" },
+    "invoice_date": { "$ref": "#/$defs/text" },
+    "currency": { "$ref": "#/$defs/text" },
+    "seller": { "$ref": "#/$defs/party" },
+    "buyer": { "$ref": "#/$defs/party" },
+    "place_of_supply_state_code": { "$ref": "#/$defs/text" },
+    "supply_context": { "$ref": "#/$defs/text" },
+    "items": {
+      "type": "array",
+      "maxItems": 2000,
+      "items": { "$ref": "#/$defs/item" }
+    },
+    "totals": { "$ref": "#/$defs/totals" }
+  },
+  "$defs": {
+    "evidence": {
+      "type": "object",
+      "required": ["value", "confidence", "page"],
+      "properties": {
+        "value": {},
+        "confidence": { "type": ["number", "null"], "minimum": 0, "maximum": 1 },
+        "page": { "type": ["integer", "null"], "minimum": 1 }
+      },
+      "additionalProperties": false,
+      "if": { "properties": { "value": { "type": "null" } } },
+      "then": { "properties": { "confidence": { "type": "null" } } }
+    },
+    "text": {
+      "allOf": [
+        { "$ref": "#/$defs/evidence" },
+        { "properties": { "value": { "type": ["string", "null"], "minLength": 1, "maxLength": 2048 } } }
+      ]
+    },
+    "decimal": {
+      "allOf": [
+        { "$ref": "#/$defs/evidence" },
+        {
+          "properties": {
+            "value": {
+              "type": ["string", "null"],
+              "pattern": "^-?(0|[1-9][0-9]{0,15})(\\.[0-9]{1,6})?$"
+            }
+          }
+        }
+      ]
+    },
+    "party": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "gstin", "state_code"],
+      "properties": {
+        "name": { "$ref": "#/$defs/text" },
+        "gstin": { "$ref": "#/$defs/text" },
+        "state_code": { "$ref": "#/$defs/text" }
+      }
+    },
+    "tax": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["rate_pct", "amount"],
+      "properties": {
+        "rate_pct": { "$ref": "#/$defs/decimal" },
+        "amount": { "$ref": "#/$defs/decimal" }
+      }
+    },
+    "item": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "row_id", "description", "hsn_sac", "quantity", "unit", "unit_price",
+        "discount_amount", "taxable_value", "cgst", "sgst", "utgst", "igst", "cess_amount"
+      ],
+      "properties": {
+        "row_id": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "description": { "$ref": "#/$defs/text" },
+        "hsn_sac": { "$ref": "#/$defs/text" },
+        "quantity": { "$ref": "#/$defs/decimal" },
+        "unit": { "$ref": "#/$defs/text" },
+        "unit_price": { "$ref": "#/$defs/decimal" },
+        "discount_amount": { "$ref": "#/$defs/decimal" },
+        "taxable_value": { "$ref": "#/$defs/decimal" },
+        "cgst": { "$ref": "#/$defs/tax" },
+        "sgst": { "$ref": "#/$defs/tax" },
+        "utgst": { "$ref": "#/$defs/tax" },
+        "igst": { "$ref": "#/$defs/tax" },
+        "cess_amount": { "$ref": "#/$defs/decimal" }
+      }
+    },
+    "totals": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "taxable_value", "cgst", "sgst", "utgst", "igst", "cess",
+        "other_charges", "round_off", "grand_total"
+      ],
+      "properties": {
+        "taxable_value": { "$ref": "#/$defs/decimal" },
+        "cgst": { "$ref": "#/$defs/decimal" },
+        "sgst": { "$ref": "#/$defs/decimal" },
+        "utgst": { "$ref": "#/$defs/decimal" },
+        "igst": { "$ref": "#/$defs/decimal" },
+        "cess": { "$ref": "#/$defs/decimal" },
+        "other_charges": { "$ref": "#/$defs/decimal" },
+        "round_off": { "$ref": "#/$defs/decimal" },
+        "grand_total": { "$ref": "#/$defs/decimal" }
+      }
+    }
+  }
+}

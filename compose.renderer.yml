@@ -1,0 +1,59 @@
+services:
+  renderer-bootstrap:
+    image: gst-renderer:phase4
+    pull_policy: never
+    network_mode: none
+    user: "0:0"
+    entrypoint: ["/bin/sh", "-ec"]
+    command: ["chown 65534:65534 /run/gst-renderer && chmod 0770 /run/gst-renderer"]
+    volumes:
+      - renderer-socket:/run/gst-renderer
+
+  renderer:
+    image: gst-renderer:phase4
+    pull_policy: never
+    network_mode: none
+    user: "65534:65534"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: 512m
+    cpus: 1
+    pids_limit: 64
+    entrypoint: ["python", "-I", "/opt/renderer/serve.py"]
+    depends_on:
+      renderer-bootstrap:
+        condition: service_completed_successfully
+    volumes:
+      - renderer-socket:/run/gst-renderer
+    configs:
+      - source: renderer-http
+        target: /opt/renderer/serve.py
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - "import socket; s=socket.socket(socket.AF_UNIX); s.settimeout(2); s.connect('/run/gst-renderer/render.sock'); s.close()"
+      interval: 5s
+      timeout: 3s
+      retries: 8
+
+  api:
+    environment:
+      GST_RENDER_SOCKET: /run/gst-renderer/render.sock
+    group_add:
+      - "65534"
+    depends_on:
+      renderer:
+        condition: service_healthy
+    volumes:
+      - renderer-socket:/run/gst-renderer:ro
+
+configs:
+  renderer-http:
+    file: ./renderer/serve.py
+
+volumes:
+  renderer-socket:

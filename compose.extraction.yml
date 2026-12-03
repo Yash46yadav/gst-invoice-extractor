@@ -1,0 +1,92 @@
+x-extraction-runtime: &extraction-runtime
+  image: gst-api:latest
+  pull_policy: never
+  env_file:
+    - .env
+  environment: &extraction-environment
+    DATABASE_URL: postgresql+psycopg://gst:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD}@postgres:5432/gst
+    REDIS_URL: redis://redis:6379/0
+    S3_ENDPOINT: http://minio:9000
+    CLAM_HOST: scanner
+    CLAM_PORT: "3310"
+    SMTP_HOST: mail
+    SMTP_PORT: "1025"
+    WEB_ORIGIN: http://127.0.0.1:8081
+    COOKIE_SECURE: "false"
+
+services:
+  model:
+    build:
+      context: .
+      dockerfile: model_service/Dockerfile
+    mem_limit: 4g
+    memswap_limit: 5g
+    environment:
+      MODEL_SERVICE_TOKEN: ${MODEL_SERVICE_TOKEN:?Set MODEL_SERVICE_TOKEN}
+      MODEL_REVISION: "1860c46f12b7449d0f5b426a7474ab715342bc65"
+      MODEL_CPU_DTYPE: bfloat16
+      HF_HUB_CACHE: /hf/hub
+      HF_HUB_OFFLINE: "1"
+      TRANSFORMERS_OFFLINE: "1"
+    volumes:
+      - type: bind
+        source: ${GST_HF_HUB_CACHE:?Set GST_HF_HUB_CACHE}
+        target: /hf/hub
+        read_only: true
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - "from urllib.request import urlopen; urlopen('http://127.0.0.1:8100/health', timeout=3).close()"
+      interval: 10s
+      timeout: 4s
+      retries: 12
+      start_period: 120s
+
+  extraction-worker:
+    <<: *extraction-runtime
+    environment:
+      <<: *extraction-environment
+      GST_RENDER_SOCKET: /run/gst-renderer/render.sock
+      MODEL_SERVICE_URL: http://model:8100
+      MODEL_SERVICE_TOKEN: ${MODEL_SERVICE_TOKEN:?Set MODEL_SERVICE_TOKEN}
+    group_add:
+      - "65534"
+    volumes:
+      - renderer-socket:/run/gst-renderer:ro
+    depends_on:
+      api:
+        condition: service_healthy
+      renderer:
+        condition: service_healthy
+      model:
+        condition: service_healthy
+    command:
+      - python
+      - -m
+      - celery
+      - -A
+      - backend.app.workers.extract:app
+      - worker
+      - -Q
+      - gst-extraction
+      - --concurrency=1
+      - --pool=solo
+      - --loglevel=INFO
+      - --hostname=extract@%h
+
+  extraction-beat:
+    <<: *extraction-runtime
+    depends_on:
+      extraction-worker:
+        condition: service_started
+    command:
+      - python
+      - -m
+      - celery
+      - -A
+      - backend.app.workers.extract:app
+      - beat
+      - --loglevel=INFO
+      - --schedule=/tmp/gst-extraction-beat

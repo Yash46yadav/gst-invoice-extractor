@@ -1,0 +1,144 @@
+name: GST CI
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  backend:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      COMPOSE_PROJECT_NAME: gst-ci
+      REDIS_URL: redis://127.0.0.1:56688/0
+      S3_ENDPOINT: http://127.0.0.1:59000
+      S3_BUCKET: gst-ci-invoices
+      WEB_ORIGIN: http://127.0.0.1:8081
+      COOKIE_SECURE: "false"
+      CLAM_HOST: 127.0.0.1
+      CLAM_PORT: "53310"
+      SMTP_HOST: 127.0.0.1
+      SMTP_PORT: "51025"
+      SMTP_FROM: gst-ci@example.com
+
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.11"
+          cache: pip
+          cache-dependency-path: backend/requirements.txt
+
+      - name: Install backend and test dependencies
+        run: python -m pip install -r backend/requirements.txt "jsonschema>=4.18,<5"
+
+      - name: Generate disposable credentials
+        shell: bash
+        run: |
+          db_password="$(openssl rand -hex 24)"
+          jwt_secret="$(openssl rand -hex 32)"
+          s3_access_key="$(openssl rand -hex 12)"
+          s3_secret_key="$(openssl rand -hex 24)"
+          for value in "$db_password" "$jwt_secret" "$s3_access_key" "$s3_secret_key"; do
+            printf '::add-mask::%s\n' "$value"
+          done
+          {
+            printf 'POSTGRES_PASSWORD=%s\n' "$db_password"
+            printf 'DATABASE_URL=postgresql+psycopg://gst:%s@127.0.0.1:55432/gst\n' "$db_password"
+            printf 'JWT_SECRET=%s\n' "$jwt_secret"
+            printf 'S3_ACCESS_KEY=%s\n' "$s3_access_key"
+            printf 'S3_SECRET_KEY=%s\n' "$s3_secret_key"
+          } >> "$GITHUB_ENV"
+
+      - name: Start test services
+        run: docker compose -f compose.dev.yml up --wait --wait-timeout 120 postgres redis minio
+
+      - name: Wait for Redis and create the test bucket
+        shell: bash
+        run: |
+          python - <<'PY'
+          import os
+          import time
+
+          import boto3
+          import redis
+          from botocore.config import Config
+          from botocore.exceptions import BotoCoreError, ClientError
+
+          cache = redis.Redis.from_url(
+              os.environ["REDIS_URL"], socket_connect_timeout=2, socket_timeout=2
+          )
+          storage = boto3.client(
+              "s3",
+              endpoint_url=os.environ["S3_ENDPOINT"],
+              aws_access_key_id=os.environ["S3_ACCESS_KEY"],
+              aws_secret_access_key=os.environ["S3_SECRET_KEY"],
+              region_name="us-east-1",
+              config=Config(
+                  connect_timeout=2,
+                  read_timeout=2,
+                  retries={"total_max_attempts": 1},
+                  s3={"addressing_style": "path"},
+              ),
+          )
+
+          deadline = time.monotonic() + 60
+          while True:
+              try:
+                  cache.ping()
+                  storage.list_buckets()
+                  break
+              except (redis.RedisError, BotoCoreError, ClientError) as exc:
+                  if time.monotonic() >= deadline:
+                      raise RuntimeError("Redis or MinIO did not become ready") from exc
+                  time.sleep(2)
+
+          storage.create_bucket(Bucket=os.environ["S3_BUCKET"])
+          PY
+
+      - name: Apply migrations
+        run: python -m alembic upgrade head
+
+      - name: Run backend and contract tests
+        run: python -m pytest backend/tests tests -q
+
+      - name: Audit installed Python dependencies
+        if: ${{ !cancelled() }}
+        run: |
+          python -m pip install pip-audit
+          python -m pip_audit
+
+  frontend:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: frontend
+
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Install frontend dependencies
+        run: npm ci
+
+      - name: Build frontend
+        run: npm run build
+
+      - name: Audit frontend dependencies
+        if: ${{ !cancelled() }}
+        run: npm audit

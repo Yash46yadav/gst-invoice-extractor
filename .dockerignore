@@ -1,0 +1,17 @@
+.git
+.env
+.env.*
+**/.env
+**/.env.*
+.venv
+.model-venv
+.phase4-runtime
+.pytest_cache
+**/__pycache__
+**/*.pyc
+frontend
+upload
+uploads
+*.pdf
+*.xml
+celerybeat-schedule*
