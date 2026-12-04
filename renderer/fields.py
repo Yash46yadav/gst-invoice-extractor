@@ -51,6 +51,46 @@ def _single_text_value(values: list[str]) -> str | None:
     return None
 
 
+def _line_items(lines: list[str]) -> list[dict]:
+    """Read only adjacent, complete labeled row triplets in source order."""
+    items = []
+    index = 0
+    while index < len(lines):
+        item = re.fullmatch(r"Item\s*:\s*(.*)", lines[index], re.I)
+        if item is None:
+            if re.fullmatch(r"(?:Quantity|Unit\s+Price)\s*:\s*.*", lines[index], re.I):
+                return []
+            index += 1
+            continue
+        if index + 2 >= len(lines):
+            return []
+        quantity = re.fullmatch(r"Quantity\s*:\s*(.*)", lines[index + 1], re.I)
+        price = re.fullmatch(r"Unit\s+Price\s*:\s*(.*)", lines[index + 2], re.I)
+        description = _single_text_value([item.group(1)])
+        parsed_price = TOTAL_VALUE.fullmatch(price.group(1).strip()) if price else None
+        raw_quantity = quantity.group(1).strip() if quantity else ""
+        if (
+            description is None
+            or not re.fullmatch(UNSIGNED_DECIMAL, raw_quantity)
+            or Decimal(raw_quantity) <= 0
+            or parsed_price is None
+            or parsed_price.group("amount").startswith("-")
+            or (
+                parsed_price.group("currency") is not None
+                and parsed_price.group("currency").upper() != "INR"
+                and parsed_price.group("currency") != "₹"
+            )
+        ):
+            return []
+        items.append({
+            "description": description,
+            "quantity": raw_quantity,
+            "unit_price": parsed_price.group("amount"),
+        })
+        index += 3
+    return items
+
+
 def labeled_fields(text: str) -> dict | None:
     """Read explicitly labeled fields from a supported invoice text layer."""
     lines = [line.strip() for line in text.splitlines()]
@@ -93,22 +133,8 @@ def labeled_fields(text: str) -> dict | None:
         if name:
             result[role] = {"name": name}
 
-    description = _single_text_value(labeled_values("Item"))
-    quantities = labeled_values("Quantity")
-    prices = labeled_values(r"Unit\s+Price")
-    if description and len(quantities) == len(prices) == 1:
-        quantity = quantities[0]
-        price = TOTAL_VALUE.fullmatch(prices[0])
-        if (
-            re.fullmatch(UNSIGNED_DECIMAL, quantity)
-            and Decimal(quantity) > 0
-            and price is not None
-            and not price.group("amount").startswith("-")
-        ):
-            result["items"] = [{
-                "description": description,
-                "quantity": quantity,
-                "unit_price": price.group("amount"),
-            }]
+    items = _line_items(lines)
+    if items:
+        result["items"] = items
 
     return result
