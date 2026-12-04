@@ -7,6 +7,7 @@ import os
 import socket
 import struct
 import subprocess
+import time
 import zipfile
 from contextlib import closing
 from dataclasses import asdict
@@ -162,8 +163,19 @@ def _model_client() -> httpx.Client:
     )
 
 
-def model_page(client: httpx.Client, png: bytes, retry: bool) -> tuple[str, str]:
+def _model_failure(job_id: object, attempt: int, started: float, reason: str) -> None:
+    """Log bounded model-call diagnostics without request or response content."""
+    LOG.warning(
+        "model_call_failed job_id=%s attempt=%d elapsed_seconds=%.3f reason=%s",
+        job_id, attempt, time.monotonic() - started, reason,
+    )
+
+
+def model_page(
+    client: httpx.Client, png: bytes, retry: bool, job_id: object = "unknown", attempt: int = 0,
+) -> tuple[str, str]:
     """Send a sanitized page to the configured inference endpoint."""
+    started = time.monotonic()
     try:
         response = client.post(
             "/internal/extract-page",
@@ -171,8 +183,10 @@ def model_page(client: httpx.Client, png: bytes, retry: bool) -> tuple[str, str]
             headers={"Content-Type": "image/png", "X-Retry": str(int(retry))},
         )
     except httpx.TimeoutException:
+        _model_failure(job_id, attempt, started, "HTTP_TIMEOUT")
         raise ExtractionError("MODEL_TIMEOUT") from None
     except httpx.HTTPError:
+        _model_failure(job_id, attempt, started, "HTTP_ERROR")
         raise ExtractionError("MODEL_UNAVAILABLE") from None
 
     if response.status_code != 200:
@@ -181,8 +195,16 @@ def model_page(client: httpx.Client, png: bytes, retry: bool) -> tuple[str, str]
         except ValueError:
             payload = None
         code = payload.get("code") if isinstance(payload, dict) else None
-        if code in ("MODEL_OUT_OF_MEMORY", "DOCUMENT_LIMIT", "CORRUPT_FILE"):
-            raise ExtractionError(code)
+        if code in (
+            "MODEL_OUT_OF_MEMORY", "MODEL_UNAVAILABLE", "DOCUMENT_LIMIT",
+            "CORRUPT_FILE", "FORBIDDEN", "UNSUPPORTED_FILE",
+        ):
+            _model_failure(job_id, attempt, started, "SERVICE_REPORTED_ERROR")
+            if code in ("MODEL_OUT_OF_MEMORY", "DOCUMENT_LIMIT", "CORRUPT_FILE"):
+                raise ExtractionError(code)
+            raise ExtractionError("MODEL_UNAVAILABLE")
+        reason = "MODEL_BUSY" if code == "MODEL_BUSY" else "SERVICE_RESPONSE_UNKNOWN"
+        _model_failure(job_id, attempt, started, reason)
         raise ExtractionError("MODEL_UNAVAILABLE")
 
     try:
@@ -190,10 +212,15 @@ def model_page(client: httpx.Client, png: bytes, retry: bool) -> tuple[str, str]
         version, text = payload["model_version"], payload["text"]
         if not isinstance(version, str) or not isinstance(text, str):
             raise ValueError
-        if payload.get("token_limit_hit") is True or payload.get("time_limit_hit") is True:
+        if payload.get("token_limit_hit") is True:
+            _model_failure(job_id, attempt, started, "GENERATION_TOKEN_LIMIT")
+            raise ExtractionError("MODEL_TIMEOUT")
+        if payload.get("time_limit_hit") is True:
+            _model_failure(job_id, attempt, started, "GENERATION_TIME_LIMIT")
             raise ExtractionError("MODEL_TIMEOUT")
         return version, text
     except (KeyError, TypeError, ValueError):
+        _model_failure(job_id, attempt, started, "INVALID_SERVICE_RESPONSE")
         raise ExtractionError("MODEL_INVALID_OUTPUT") from None
 
 
@@ -273,7 +300,10 @@ def fail(job: dict, code: str) -> None:
 def _predict_image(job: dict, client: httpx.Client, png: bytes) -> tuple[str, dict]:
     def generate(retry: bool) -> tuple[str, str]:
         renew(job)
-        return model_page(client, png, retry)
+        return model_page(
+            client, png, retry, job_id=job["id"],
+            attempt=job["extraction_attempts"] + 1,
+        )
 
     return predict(generate)
 
@@ -340,6 +370,10 @@ def extract_next() -> None:
         return
     try:
         if job["extraction_attempts"] >= MAX_ATTEMPTS:
+            LOG.warning(
+                "model_call_skipped job_id=%s attempt=%d reason=ATTEMPT_GUARD",
+                job["id"], job["extraction_attempts"] + 1,
+            )
             raise ExtractionError("MODEL_TIMEOUT")
         process(job)
     except ExtractionError as exc:

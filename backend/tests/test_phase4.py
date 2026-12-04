@@ -176,15 +176,93 @@ def test_model_timeout() -> None:
             extract.model_page(client, b"fixture", False)
 
 
-@pytest.mark.parametrize("limit", ["token_limit_hit", "time_limit_hit"])
-def test_truncated_model_output_is_timeout(limit: str) -> None:
+@pytest.mark.parametrize(
+    ("response", "reason", "code"),
+    [
+        (httpx.Response(503, json={"code": "MODEL_BUSY"}), "MODEL_BUSY", "MODEL_UNAVAILABLE"),
+        (httpx.Response(503, json={"code": "PRIVATE_DETAIL"}),
+         "SERVICE_RESPONSE_UNKNOWN", "MODEL_UNAVAILABLE"),
+    ],
+)
+def test_model_service_failure_diagnostics_are_bounded(
+    response: httpx.Response, reason: str, code: str,
+    caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    clock = iter((10.0, 12.5))
+    monkeypatch.setattr(extract.time, "monotonic", lambda: next(clock))
+    caplog.set_level(logging.WARNING, logger=extract.__name__)
+    with httpx.Client(
+        base_url="http://fixture",
+        transport=httpx.MockTransport(lambda request: response),
+    ) as client, pytest.raises(ExtractionError, match=code):
+        extract.model_page(client, b"private image bytes", False, "job-safe", 2)
+
+    assert (
+        f"model_call_failed job_id=job-safe attempt=2 elapsed_seconds=2.500 reason={reason}"
+        in caplog.text
+    )
+    assert "PRIVATE_DETAIL" not in caplog.text
+    assert "private image bytes" not in caplog.text
+    assert caplog.text.count("model_call_failed") == 1
+
+
+def test_http_timeout_diagnostic_preserves_failure_code(
+    caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def timeout(request: httpx.Request) -> httpx.Response:
+        raise httpx.ReadTimeout("private timeout detail")
+
+    clock = iter((20.0, 21.25))
+    monkeypatch.setattr(extract.time, "monotonic", lambda: next(clock))
+    caplog.set_level(logging.WARNING, logger=extract.__name__)
+    with httpx.Client(
+        base_url="http://fixture", transport=httpx.MockTransport(timeout)
+    ) as client, pytest.raises(ExtractionError, match="MODEL_TIMEOUT"):
+        extract.model_page(client, b"private image bytes", False, "job-timeout", 1)
+
+    assert "job_id=job-timeout attempt=1 elapsed_seconds=1.250 reason=HTTP_TIMEOUT" in caplog.text
+    assert "private timeout detail" not in caplog.text
+    assert caplog.text.count("model_call_failed") == 1
+
+
+@pytest.mark.parametrize(
+    ("limit", "reason"),
+    [("token_limit_hit", "GENERATION_TOKEN_LIMIT"),
+     ("time_limit_hit", "GENERATION_TIME_LIMIT")],
+)
+def test_truncated_model_output_is_timeout(
+    limit: str, reason: str, caplog: pytest.LogCaptureFixture,
+) -> None:
     payload = {"model_version": "fixture", "text": "partial", limit: True}
+    caplog.set_level(logging.WARNING, logger=extract.__name__)
     with httpx.Client(
         base_url="http://fixture",
         transport=httpx.MockTransport(lambda req: httpx.Response(200, json=payload)),
     ) as client:
         with pytest.raises(ExtractionError, match="MODEL_TIMEOUT"):
-            extract.model_page(client, b"fixture", False)
+            extract.model_page(client, b"fixture", False, "job-limit", 3)
+    assert f"job_id=job-limit attempt=3" in caplog.text
+    assert f"reason={reason}" in caplog.text
+    assert caplog.text.count("model_call_failed") == 1
+
+
+def test_attempt_guard_has_distinct_diagnostic(
+    caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    job = {"id": "guarded-job", "extraction_attempts": extract.MAX_ATTEMPTS}
+    process = Mock()
+    failed = Mock()
+    monkeypatch.setattr(extract, "claim", lambda: job)
+    monkeypatch.setattr(extract, "process", process)
+    monkeypatch.setattr(extract, "fail", failed)
+    caplog.set_level(logging.WARNING, logger=extract.__name__)
+
+    extract.extract_next()
+
+    process.assert_not_called()
+    failed.assert_called_once_with(job, "MODEL_TIMEOUT")
+    assert "model_call_skipped job_id=guarded-job attempt=4 reason=ATTEMPT_GUARD" in caplog.text
+    assert "model_call_failed" not in caplog.text
 
 
 def test_evaluation_counts_partial_predictions() -> None:
@@ -221,7 +299,10 @@ def test_database_result_and_idempotency(monkeypatch: pytest.MonkeyPatch) -> Non
     store.get_object.side_effect = lambda **kwargs: {"Body": BytesIO(b"x")}
     monkeypatch.setattr(extract, "storage", lambda: store)
     monkeypatch.setattr(extract, "render", lambda raw, evidence: [bytes(16) + b"\0\0\0\x10" * 2])
-    monkeypatch.setattr(extract, "model_page", lambda *args: ("fixture", '{"quality":"unreadable"}'))
+    monkeypatch.setattr(
+        extract, "model_page",
+        lambda *args, **kwargs: ("fixture", '{"quality":"unreadable"}'),
+    )
     try:
         extract.process(job)
         with pytest.raises(ExtractionError, match="LEASE_LOST"):
