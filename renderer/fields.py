@@ -1,15 +1,16 @@
 import re
 import unicodedata
 from datetime import date
+from decimal import Decimal
 
 MONTHS = (
     "january", "february", "march", "april", "may", "june",
     "july", "august", "september", "october", "november", "december",
 )
 TOTAL_LABEL = r"(?:Grand Total|Total|Final Total)"
+UNSIGNED_DECIMAL = r"(?:0|[1-9][0-9]{0,15})(?:\.[0-9]{1,6})?"
 TOTAL_VALUE = re.compile(
-    r"(?:(?P<currency>INR|\u20b9)\s*)?"
-    r"(?P<amount>-?(?:0|[1-9][0-9]{0,15})(?:\.[0-9]{1,6})?)",
+    rf"(?:(?P<currency>INR|\u20b9)\s*)?(?P<amount>-?{UNSIGNED_DECIMAL})",
     re.I,
 )
 
@@ -32,21 +33,21 @@ def _iso_invoice_date(value: str) -> str | None:
         return None
 
 
-def _party_name(values: list[str]) -> str | None:
+def _single_text_value(values: list[str]) -> str | None:
     if len(values) != 1:
         return None
 
-    name = " ".join(values[0].split())
-    if not 1 <= len(name) <= 128 or not any(char.isalpha() for char in name):
+    text = " ".join(values[0].split())
+    if not 1 <= len(text) <= 128 or not any(char.isalpha() for char in text):
         return None
 
     if all(
         char.isalnum()
         or unicodedata.category(char).startswith("M")
         or char in " &'’.,()/+-"
-        for char in name
+        for char in text
     ):
-        return name
+        return text
     return None
 
 
@@ -88,8 +89,26 @@ def labeled_fields(text: str) -> dict | None:
         result["currency"] = "INR"
 
     for role in ("seller", "buyer"):
-        name = _party_name(labeled_values(rf"{role}(?:\s+Name)?"))
+        name = _single_text_value(labeled_values(rf"{role}(?:\s+Name)?"))
         if name:
             result[role] = {"name": name}
+
+    description = _single_text_value(labeled_values("Item"))
+    quantities = labeled_values("Quantity")
+    prices = labeled_values(r"Unit\s+Price")
+    if description and len(quantities) == len(prices) == 1:
+        quantity = quantities[0]
+        price = TOTAL_VALUE.fullmatch(prices[0])
+        if (
+            re.fullmatch(UNSIGNED_DECIMAL, quantity)
+            and Decimal(quantity) > 0
+            and price is not None
+            and not price.group("amount").startswith("-")
+        ):
+            result["items"] = [{
+                "description": description,
+                "quantity": quantity,
+                "unit_price": price.group("amount"),
+            }]
 
     return result
