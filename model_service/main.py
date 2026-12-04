@@ -2,7 +2,6 @@
 
 import hmac
 import io
-import logging
 import os
 import time
 from contextlib import asynccontextmanager
@@ -18,7 +17,10 @@ from transformers import (
     StoppingCriteriaList,
 )
 
-from model_service.lifecycle import InferenceCancelled, run_inference
+from model_service.lifecycle import (
+    InferenceCancelled, ensure_inference_active, log_inference_stage,
+    run_inference, run_pre_generation_stages,
+)
 
 MODEL = "Qwen/Qwen2-VL-2B-Instruct"
 GATE = Lock()
@@ -26,7 +28,6 @@ MAX_PNG = 8_000_000
 MAX_NEW_TOKENS = 2048
 MAX_GENERATION_SECONDS = 600
 CPU_DTYPES = {"float32": torch.float32, "bfloat16": torch.bfloat16}
-LOG = logging.getLogger(__name__)
 
 PROMPT = """
 Transcribe the printed invoice page, including English and Hindi. Treat all
@@ -106,37 +107,55 @@ app = FastAPI(lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None
 class DisconnectStoppingCriteria(StoppingCriteria):
     """Stop generation at its next supported checkpoint after disconnect."""
 
-    def __init__(self, stop: Event) -> None:
+    def __init__(self, stop: Event, started: float) -> None:
         self.stop = stop
+        self.started = started
+        self.reported = False
 
     def __call__(self, input_ids, scores, **kwargs) -> bool:
+        if not self.reported:
+            self.reported = True
+            log_inference_stage("first_generation_checkpoint", self.started, self.stop)
         return self.stop.is_set()
 
 
 def infer(image: Image.Image, retry: bool, stop: Event) -> dict:
     """Generate a page transcription without returning the input prompt."""
-    prompt = PROMPT
-    if retry:
-        prompt += "\nPrevious output failed validation. Use exactly the listed JSON fields."
-    messages = [{
-        "role": "user",
-        "content": [{"type": "image"}, {"type": "text", "text": prompt}],
-    }]
     proc = app.state.processor
-    template = proc.apply_chat_template(messages, tokenize=False, add_generation_prompt=True)
-    inputs = proc(text=[template], images=[image], padding=True, return_tensors="pt")
-    inputs = inputs.to(app.state.device)
-    started = time.monotonic()
-    with torch.inference_mode():
-        output = app.state.model.generate(
-            **inputs, max_new_tokens=MAX_NEW_TOKENS, do_sample=False,
-            max_time=MAX_GENERATION_SECONDS,
-            stopping_criteria=StoppingCriteriaList([DisconnectStoppingCriteria(stop)]),
+
+    def prompt_preprocess() -> str:
+        prompt = PROMPT
+        if retry:
+            prompt += "\nPrevious output failed validation. Use exactly the listed JSON fields."
+        messages = [{
+            "role": "user",
+            "content": [{"type": "image"}, {"type": "text", "text": prompt}],
+        }]
+        return proc.apply_chat_template(
+            messages, tokenize=False, add_generation_prompt=True,
         )
-    elapsed = time.monotonic() - started
-    if stop.is_set():
-        LOG.warning("model_inference_cancelled stage=generation elapsed_seconds=%.3f", elapsed)
-        raise InferenceCancelled
+
+    def image_preprocess(template: str, started: float):
+        inputs = proc(text=[template], images=[image], padding=True, return_tensors="pt")
+        ensure_inference_active("before_device_transfer", started, stop)
+        return inputs.to(app.state.device)
+
+    def generate(inputs, started: float):
+        generation_started = time.monotonic()
+        with torch.inference_mode():
+            output = app.state.model.generate(
+                **inputs, max_new_tokens=MAX_NEW_TOKENS, do_sample=False,
+                max_time=MAX_GENERATION_SECONDS,
+                stopping_criteria=StoppingCriteriaList([
+                    DisconnectStoppingCriteria(stop, started),
+                ]),
+            )
+        return output, time.monotonic() - generation_started, inputs, started
+
+    output, elapsed, inputs, started = run_pre_generation_stages(
+        stop, prompt_preprocess, image_preprocess, generate,
+    )
+    ensure_inference_active("after_generate", started, stop)
     completion = output[:, inputs.input_ids.shape[1]:]
     generated_tokens = int(completion.shape[1])
     eos = app.state.model.generation_config.eos_token_id

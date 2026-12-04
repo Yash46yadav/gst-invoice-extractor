@@ -6,13 +6,15 @@ import socket
 import time
 from threading import Event, Lock
 from threading import Thread
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, Mock
 
 import uvicorn
 from fastapi import FastAPI, Request, Response
 import pytest
 
-from model_service.lifecycle import InferenceCancelled, run_inference
+from model_service.lifecycle import (
+    InferenceCancelled, run_inference, run_pre_generation_stages,
+)
 
 
 def test_normal_completion_stops_disconnect_watcher() -> None:
@@ -81,6 +83,34 @@ def test_inference_exception_stops_disconnect_watcher() -> None:
         assert request.receive.await_count == calls
 
     asyncio.run(scenario())
+
+
+def test_cancellation_during_preprocessing_does_not_enter_generate(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    stop = Event()
+    generate = Mock()
+
+    def image_preprocess(prompt: str, started: float) -> str:
+        assert prompt == "prepared prompt"
+        assert started <= time.monotonic()
+        stop.set()
+        return "prepared image"
+
+    caplog.set_level(logging.INFO, logger="model_service.lifecycle")
+    with pytest.raises(InferenceCancelled):
+        run_pre_generation_stages(
+            stop,
+            lambda: "prepared prompt",
+            image_preprocess,
+            generate,
+        )
+
+    generate.assert_not_called()
+    assert "stage=prompt_preprocessing_complete" in caplog.text
+    assert "stage=image_preprocessing_complete" in caplog.text
+    assert "stage=before_generate" in caplog.text
+    assert "cancellation_requested=true" in caplog.text
 
 
 def test_slot_is_released_only_after_inference_thread_exits() -> None:
