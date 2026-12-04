@@ -1,4 +1,5 @@
 import re
+import unicodedata
 from datetime import date
 
 MONTHS = (
@@ -29,6 +30,24 @@ def _iso_invoice_date(value: str) -> str | None:
         return date(int(year), MONTHS.index(month.lower()) + 1, int(day)).isoformat()
     except ValueError:
         return None
+
+
+def _party_name(values: list[str]) -> str | None:
+    if len(values) != 1:
+        return None
+
+    name = " ".join(values[0].split())
+    if not 1 <= len(name) <= 128 or not any(char.isalpha() for char in name):
+        return None
+
+    if all(
+        char.isalnum()
+        or unicodedata.category(char).startswith("M")
+        or char in " &'’.,()/+-"
+        for char in name
+    ):
+        return name
+    return None
 
 
 def labeled_fields(text: str) -> dict | None:
@@ -67,5 +86,10 @@ def labeled_fields(text: str) -> dict | None:
     currencies = [value.upper() for value in labeled_values("Currency")]
     if currencies == ["INR"] or (not currencies and total.group("currency")):
         result["currency"] = "INR"
+
+    for role in ("seller", "buyer"):
+        name = _party_name(labeled_values(rf"{role}(?:\s+Name)?"))
+        if name:
+            result[role] = {"name": name}
 
     return result
