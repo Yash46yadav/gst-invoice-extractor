@@ -11,6 +11,7 @@ RUN pip install --no-cache-dir \
 RUN pip install --no-cache-dir -r requirements.txt
 
 COPY model_service/main.py ./model_service/main.py
+COPY model_service/lifecycle.py ./model_service/lifecycle.py
 
 RUN useradd --system --create-home gstmodel
 USER gstmodel

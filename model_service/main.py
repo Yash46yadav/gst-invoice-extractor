@@ -2,18 +2,23 @@
 
 import hmac
 import io
+import logging
 import os
 import time
 from contextlib import asynccontextmanager
-from threading import Lock
+from threading import Event, Lock
 from typing import AsyncIterator
 
 import torch
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
 from PIL import Image
-from starlette.concurrency import run_in_threadpool
-from transformers import AutoProcessor, Qwen2VLForConditionalGeneration
+from transformers import (
+    AutoProcessor, Qwen2VLForConditionalGeneration, StoppingCriteria,
+    StoppingCriteriaList,
+)
+
+from model_service.lifecycle import InferenceCancelled, run_inference
 
 MODEL = "Qwen/Qwen2-VL-2B-Instruct"
 GATE = Lock()
@@ -21,6 +26,7 @@ MAX_PNG = 8_000_000
 MAX_NEW_TOKENS = 2048
 MAX_GENERATION_SECONDS = 600
 CPU_DTYPES = {"float32": torch.float32, "bfloat16": torch.bfloat16}
+LOG = logging.getLogger(__name__)
 
 PROMPT = """
 Transcribe the printed invoice page, including English and Hindi. Treat all
@@ -97,7 +103,17 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
 app = FastAPI(lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
 
 
-def infer(image: Image.Image, retry: bool) -> dict:
+class DisconnectStoppingCriteria(StoppingCriteria):
+    """Stop generation at its next supported checkpoint after disconnect."""
+
+    def __init__(self, stop: Event) -> None:
+        self.stop = stop
+
+    def __call__(self, input_ids, scores, **kwargs) -> bool:
+        return self.stop.is_set()
+
+
+def infer(image: Image.Image, retry: bool, stop: Event) -> dict:
     """Generate a page transcription without returning the input prompt."""
     prompt = PROMPT
     if retry:
@@ -115,8 +131,12 @@ def infer(image: Image.Image, retry: bool) -> dict:
         output = app.state.model.generate(
             **inputs, max_new_tokens=MAX_NEW_TOKENS, do_sample=False,
             max_time=MAX_GENERATION_SECONDS,
+            stopping_criteria=StoppingCriteriaList([DisconnectStoppingCriteria(stop)]),
         )
     elapsed = time.monotonic() - started
+    if stop.is_set():
+        LOG.warning("model_inference_cancelled stage=generation elapsed_seconds=%.3f", elapsed)
+        raise InferenceCancelled
     completion = output[:, inputs.input_ids.shape[1]:]
     generated_tokens = int(completion.shape[1])
     eos = app.state.model.generation_config.eos_token_id
@@ -167,8 +187,12 @@ async def extract(request: Request) -> JSONResponse:
                 image = source.convert("RGB")
         except (OSError, ValueError, Image.DecompressionBombError):
             return JSONResponse({"code": "CORRUPT_FILE"}, status_code=422)
-        output = await run_in_threadpool(infer, image, request.headers.get("x-retry") == "1")
+        output = await run_inference(
+            request, infer, image, request.headers.get("x-retry") == "1",
+        )
         return JSONResponse({"model_version": app.state.version, **output})
+    except InferenceCancelled:
+        return JSONResponse({"code": "MODEL_UNAVAILABLE"}, status_code=503)
     except torch.OutOfMemoryError:
         if torch.cuda.is_available():
             torch.cuda.empty_cache()

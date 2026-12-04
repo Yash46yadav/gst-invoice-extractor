@@ -138,6 +138,52 @@ def test_other_numeric_decimal_field_remains_invalid() -> None:
         extraction.parse('{"quality":"readable","items":[{"unit_price":2.5}]}')
 
 
+def test_recovers_plain_party_names_and_explicit_inr_amounts() -> None:
+    page = extraction.parse(json.dumps({
+        "quality": "partial",
+        "seller": "Example Seller Pvt. Ltd.",
+        "buyer": "Sample Buyer",
+        "items": [{
+            "description": "Printed item",
+            "unit_price": "INR 12.50",
+            "taxable_value": "inr 25",
+            "cgst": {"rate_pct": "9", "amount": "INR 2.25"},
+        }],
+        "totals": {"taxable_value": "INR 25", "grand_total": "INR 29.50"},
+    }))
+
+    assert page["seller"] == {"name": "Example Seller Pvt. Ltd."}
+    assert page["buyer"] == {"name": "Sample Buyer"}
+    assert page["items"][0]["unit_price"] == "12.50"
+    assert page["items"][0]["taxable_value"] == "25"
+    assert page["items"][0]["cgst"] == {"rate_pct": "9", "amount": "2.25"}
+    assert page["totals"] == {"taxable_value": "25", "grand_total": "29.50"}
+
+
+@pytest.mark.parametrize(
+    "value", ["USD 10", "₹10", "INR 1,000", "INR about 10", "10 INR", "INR 01"],
+)
+def test_rejects_unsupported_or_ambiguous_amounts(value: str) -> None:
+    with pytest.raises(ValueError):
+        extraction.parse(json.dumps({
+            "quality": "partial", "totals": {"grand_total": value},
+        }))
+
+
+def test_scalar_tax_value_remains_invalid() -> None:
+    with pytest.raises(ValueError):
+        extraction.parse(json.dumps({
+            "quality": "partial", "items": [{"cgst": "INR 9"}],
+        }))
+
+
+def test_identifier_like_party_scalar_remains_invalid() -> None:
+    with pytest.raises(ValueError):
+        extraction.parse(json.dumps({
+            "quality": "partial", "seller": "29ABCDE1234F1Z5",
+        }))
+
+
 def test_misplaced_item_totals_are_removed_with_finding() -> None:
     page = extraction.parse('{"quality":"readable","items":[{"description":"x","grand_total":"100","other_charges":"2","taxes":{"cgst":"9"}}]}')
     assert "grand_total" not in page["items"][0]

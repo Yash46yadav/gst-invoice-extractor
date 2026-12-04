@@ -18,6 +18,7 @@ NUMBERS = ("quantity", "unit_price", "discount_amount", "taxable_value", "cess_a
 TAXES = ("cgst", "sgst", "utgst", "igst")
 TOTALS = ("taxable_value", *TAXES, "cess", "other_charges", "round_off", "grand_total")
 DECIMAL = r"^-?(0|[1-9][0-9]{0,15})(\.[0-9]{1,6})?$"
+INR_AMOUNT = re.compile(r"^INR[ \t]+(-?(?:0|[1-9][0-9]{0,15})(?:\.[0-9]{1,6})?)$", re.I)
 LOG = logging.getLogger(__name__)
 
 
@@ -153,6 +154,64 @@ def normalize_quantities(obj: Any) -> Any:
     return obj
 
 
+def _plain_party_name(value: Any) -> str | None:
+    """Return a bounded plain name, excluding identifier-like scalar values."""
+    if not isinstance(value, str):
+        return None
+    name = " ".join(value.split())
+    if not 1 <= len(name) <= 2048 or not any(char.isalpha() for char in name):
+        return None
+    if re.fullmatch(r"[0-9]{2}[A-Z0-9]{13}", name, re.I):
+        return None
+    if not all(
+        char.isalnum() or char.isspace() or char in "&'’.,()/+-"
+        for char in name
+    ):
+        return None
+    return name
+
+
+def _inr_amount(value: Any) -> str | None:
+    """Remove an explicit INR prefix only from a complete narrow amount string."""
+    match = INR_AMOUNT.fullmatch(value) if isinstance(value, str) else None
+    return match.group(1) if match else None
+
+
+def normalize_output_shapes(obj: Any) -> Any:
+    """Recover only deterministic party-name and INR amount output shapes."""
+    if not isinstance(obj, dict):
+        return obj
+
+    for role in ("seller", "buyer"):
+        name = _plain_party_name(obj.get(role))
+        if name is not None:
+            obj[role] = {"name": name}
+
+    items = obj.get("items")
+    if isinstance(items, list):
+        for item in items:
+            if not isinstance(item, dict):
+                continue
+            for key in ("unit_price", "discount_amount", "taxable_value", "cess_amount"):
+                amount = _inr_amount(item.get(key))
+                if amount is not None:
+                    item[key] = amount
+            for tax in TAXES:
+                detail = item.get(tax)
+                if isinstance(detail, dict):
+                    amount = _inr_amount(detail.get("amount"))
+                    if amount is not None:
+                        detail["amount"] = amount
+
+    totals = obj.get("totals")
+    if isinstance(totals, dict):
+        for key in TOTALS:
+            amount = _inr_amount(totals.get(key))
+            if amount is not None:
+                totals[key] = amount
+    return obj
+
+
 def normalize_item_shape(obj: dict) -> list[dict]:
     """Remove only misplaced invoice totals from item objects."""
     findings = []
@@ -184,7 +243,8 @@ def parse(text: str) -> dict:
         diagnostic("JSON_PARSING", ["/"])
         raise
     try:
-        findings = normalize_item_shape(normalize_quantities(obj))
+        obj = normalize_output_shapes(normalize_quantities(obj))
+        findings = normalize_item_shape(obj)
         page = Page.model_validate(obj).model_dump(exclude_none=True)
         if findings:
             page["_review_findings"] = findings
