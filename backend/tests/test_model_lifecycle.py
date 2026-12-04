@@ -113,6 +113,25 @@ def test_cancellation_during_preprocessing_does_not_enter_generate(
     assert "cancellation_requested=true" in caplog.text
 
 
+def test_pre_generation_stage_markers_are_emitted_once(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    caplog.set_level(logging.WARNING, logger="model_service.lifecycle")
+
+    result = run_pre_generation_stages(
+        Event(),
+        lambda: "prepared prompt",
+        lambda prompt, started: (prompt, started),
+        lambda inputs, started: "generated",
+    )
+
+    assert result == "generated"
+    for stage in (
+        "prompt_preprocessing_complete", "image_preprocessing_complete", "generate_enter",
+    ):
+        assert caplog.text.count(f"stage={stage} ") == 1
+
+
 def test_slot_is_released_only_after_inference_thread_exits() -> None:
     async def scenario() -> None:
         request = AsyncMock()

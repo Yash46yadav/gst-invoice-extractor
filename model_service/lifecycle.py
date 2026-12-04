@@ -18,7 +18,7 @@ class InferenceCancelled(Exception):
 
 def log_inference_stage(stage: str, started: float, stop: Event) -> None:
     """Log bounded progress without model inputs or outputs."""
-    LOG.info(
+    LOG.warning(
         "model_inference_stage stage=%s elapsed_seconds=%.3f cancellation_requested=%s",
         stage, time.monotonic() - started, str(stop.is_set()).lower(),
     )
