@@ -1,8 +1,10 @@
 """Convert one quarantined document into a bounded archive of RGB PNG pages."""
 
 import io
+from contextlib import closing
 import json
 from fields import labeled_fields
+from table_fields import INVOICE_NUMBER, read_invoice_table
 import sys
 import warnings
 import zipfile
@@ -48,6 +50,14 @@ def pages(raw: bytes, evidence: dict):
         with document:
             if not 1 <= len(document) <= MAX_PAGES:
                 raise Reject("DOCUMENT_LIMIT")
+            identities = set()
+            for index in range(len(document)):
+                with closing(document[index]) as identity_page:
+                    with closing(identity_page.get_textpage()) as layer:
+                        if layer.count_chars() <= 16000:
+                            identities.update(INVOICE_NUMBER.findall(layer.get_text_bounded()))
+            if len(identities) > 1:
+                raise Reject("MULTIPLE_INVOICES")
             for index in range(len(document)):
                 page = document[index]
                 try:
@@ -60,7 +70,10 @@ def pages(raw: bytes, evidence: dict):
                         layer = page.get_textpage()
                         try:
                             if layer.count_chars() <= 16000:
-                                evidence.update(labeled_fields(layer.get_text_bounded()) or {})
+                                prediction = labeled_fields(layer.get_text_bounded())
+                                if prediction is None:
+                                    prediction = read_invoice_table(layer)
+                                evidence.update(prediction or {})
                         finally:
                             layer.close()
                     try:

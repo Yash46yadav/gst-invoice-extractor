@@ -64,7 +64,7 @@ class RenderHandler(BaseHTTPRequestHandler):
 
         if result.returncode != 0:
             code = result.stderr.strip()
-            if code in {b"CORRUPT_FILE", b"PASSWORD_PROTECTED", b"DOCUMENT_LIMIT"}:
+            if code in {b"CORRUPT_FILE", b"PASSWORD_PROTECTED", b"DOCUMENT_LIMIT", b"MULTIPLE_INVOICES"}:
                 self.reply(422, "text/plain", code)
             else:
                 self.reply(503, "text/plain", b"RENDERER_UNAVAILABLE")

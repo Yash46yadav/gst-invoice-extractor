@@ -88,6 +88,32 @@ def _line_items(lines: list[str]) -> list[dict]:
             "unit_price": parsed_price.group("amount"),
         })
         index += 3
+        # Optional row evidence must be explicitly labeled. Never derive tax or
+        # unit price from MRP, a percentage, or the printed line total.
+        end = index
+        while end < len(lines) and not re.match(r"Item\s*:", lines[end], re.I):
+            end += 1
+        optional = lines[index:end]
+
+        def one(label):
+            values = [m.group(1).strip() for line in optional
+                      if (m := re.fullmatch(label + r"\s*:\s*(.*)", line, re.I))]
+            return values[0] if len(values) == 1 else None
+
+        hsn = one(r"HSN(?:\s*/\s*SAC)?")
+        if hsn and re.fullmatch(r"(?:[0-9]{4}|[0-9]{6}|[0-9]{8})", hsn):
+            items[-1]["hsn_sac"] = hsn
+        taxable = one("Taxable value")
+        if taxable and re.fullmatch(UNSIGNED_DECIMAL, taxable):
+            items[-1]["taxable_value"] = taxable
+        for tax in ("cgst", "sgst", "igst", "utgst"):
+            values = {}
+            for suffix, key in ((r"rate(?:\s*\(%\))?", "rate_pct"), ("amount", "amount")):
+                value = one(tax + r"\s+" + suffix)
+                if value and re.fullmatch(UNSIGNED_DECIMAL, value):
+                    values[key] = value
+            if values:
+                items[-1][tax] = values
     return items
 
 
@@ -136,5 +162,10 @@ def labeled_fields(text: str) -> dict | None:
     items = _line_items(lines)
     if items:
         result["items"] = items
+
+    for tax in ("cgst", "sgst", "igst", "utgst", "taxable_value"):
+        values = labeled_values("Total " + tax.replace("_", " "))
+        if len(values) == 1 and re.fullmatch(UNSIGNED_DECIMAL, values[0]):
+            result["totals"][tax] = values[0]
 
     return result

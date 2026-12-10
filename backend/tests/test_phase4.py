@@ -33,10 +33,10 @@ from evaluation.score import score
 
 def test_partial_and_conflict() -> None:
     doc, issues, reason = assemble([
-        {"quality": "readable", "invoice_no": "A1", "items": [{"description": "कागज़"}]},
-        {"quality": "partial", "invoice_no": "B1", "totals": {"grand_total": "118"}},
+        {"quality": "readable", "invoice_no": "A1", "currency": "INR", "items": [{"description": "कागज़"}]},
+        {"quality": "partial", "invoice_no": "A1", "currency": "USD", "totals": {"grand_total": "118"}},
     ])
-    assert doc["invoice_no"]["value"] is None
+    assert doc["currency"]["value"] is None
     assert doc["items"][0]["row_id"] == "p1-r1"
     assert doc["totals"]["grand_total"] == {"value": "118", "confidence": None, "page": 2}
     assert issues[0]["rule_id"] == "PAGE_CONFLICT"

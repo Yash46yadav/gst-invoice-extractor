@@ -27,6 +27,8 @@ router = APIRouter(prefix="/api/v1/workspaces/{workspace_id}")
 STATUSES = "^(queued|processing|needs_review|approved|failed)$"
 
 MESSAGES = {
+    "MULTIPLE_INVOICES": "This file contains different invoice numbers. Upload each invoice separately.",
+    "INVOICE_IDENTITY_UNCONFIRMED": "The pages could not be confirmed as one invoice. Upload each invoice separately with a readable invoice number.",
     "UNSAFE_FILE": "This file failed the safety scan.",
     "SCAN_UNAVAILABLE": "The safety scan could not finish. Retry later.",
     "CORRUPT_FILE": "This document could not be read. Upload a new copy.",
@@ -90,6 +92,16 @@ def _latest_document(conn: Connection, workspace_id: UUID, invoice_id: UUID) -> 
 def _check_revision(current: int, requested: int) -> None:
     if current != requested:
         raise Problem(409, "REVISION_CONFLICT", "The invoice changed. Reload it and try again.")
+
+
+def _check_source_identity(conn: Connection, workspace_id: UUID, invoice_id: UUID) -> None:
+    """Corrections cannot erase an original mixed-invoice boundary."""
+    findings = execute(conn, """
+        SELECT findings FROM extraction_results WHERE workspace_id=:w AND invoice_id=:i
+    """, w=workspace_id, i=invoice_id).scalar() or []
+    if any(f.get("rule_id") == "PAGE_CONFLICT" and f.get("path") == "/invoice_no"
+           for f in findings):
+        raise Problem(422, "MULTIPLE_INVOICES", MESSAGES["MULTIPLE_INVOICES"])
 
 
 def _missing_mapping(field: str) -> Problem:
@@ -284,6 +296,7 @@ def approve(
 
         current = _latest_document(conn, workspace_id, invoice_id)
         _check_revision(current["revision"], base)
+        _check_source_identity(conn, workspace_id, invoice_id)
         report = validate_for_invoice(conn, workspace_id, invoice_id, current["document"])
         findings = [asdict(f) for f in report.findings]
         blocking = [f for f in findings if f["severity"] == "error"]
@@ -327,6 +340,7 @@ def export_invoice(
         _check_revision(job["approved_revision"], revision)
         current = _latest_document(conn, workspace_id, invoice_id)
         _check_revision(current["revision"], revision)
+        _check_source_identity(conn, workspace_id, invoice_id)
 
         try:
             if export_format == "tally_xml":

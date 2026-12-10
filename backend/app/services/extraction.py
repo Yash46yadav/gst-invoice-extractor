@@ -284,6 +284,14 @@ def group(names: tuple[str, ...], raw: dict, page: int | None) -> dict:
 
 def assemble(pages: list[dict]) -> tuple[dict, list[dict], str]:
     """Merge page evidence, retain partial rows and identify conflicting values."""
+    if len(pages) > 1:
+        identities = {page.get("invoice_no") for page in pages}
+        if len(identities - {None, ""}) > 1:
+            raise ExtractionError("MULTIPLE_INVOICES")
+        if None in identities or "" in identities or any(
+            page.get("quality") == "unreadable" for page in pages
+        ):
+            raise ExtractionError("INVOICE_IDENTITY_UNCONFIRMED")
     doc = {
         "schema_version": "1.0", **group(HEADER, {}, None),
         "seller": group(PARTY, {}, None), "buyer": group(PARTY, {}, None),
