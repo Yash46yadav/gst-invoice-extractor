@@ -102,8 +102,8 @@ function App() {
             </div>
           </header>
 
-          <div className="document-canvas">
-            <div className="paper" style={{ width: `${4.7 * zoom}px`, fontSize: `${0.14 * zoom}px` }}>
+          <div className="document-canvas" role="region" aria-label="Scrollable invoice preview" tabIndex={0}>
+            <div className="paper demo-paper" style={{ width: `${zoom}%`, fontSize: `${0.14 * zoom}px` }}>
               <FileText size={27} aria-hidden="true" />
               <p className="paper-title">Purchase invoice</p>
               <div className={`paper-row ${focused === 'invoiceNo' ? 'paper-focus' : ''}`}>
@@ -201,6 +201,7 @@ function ReviewForm({
         </button>
       </header>
 
+      <div className="review-scroll" role="region" aria-label="Extracted invoice data" tabIndex={0}>
       {showFindings && (
         <div className="findings" id="invoice-findings">
           {findings.length ? findings.map(({ key, message }) => (
@@ -253,6 +254,7 @@ function ReviewForm({
         {section === 'taxes' && <p className="tax-note">A blank tax field means no amount was extracted.</p>}
       </div>
 
+      </div>
       <footer className="review-footer">
         <p role="status">
           {feedback === 'invalid' ? 'Check the highlighted fields.'

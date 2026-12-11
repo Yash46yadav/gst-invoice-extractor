@@ -105,7 +105,7 @@ def _local_archive(raw: bytes) -> bytes:
 
     if result.returncode:
         code = result.stderr.decode(errors="ignore").strip()
-        if code in {"CORRUPT_FILE", "PASSWORD_PROTECTED", "DOCUMENT_LIMIT"}:
+        if code in {"CORRUPT_FILE", "PASSWORD_PROTECTED", "DOCUMENT_LIMIT", "MULTIPLE_INVOICES"}:
             raise ExtractionError(code)
         if result.returncode == 137:
             raise ExtractionError("DOCUMENT_LIMIT")

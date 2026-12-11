@@ -90,18 +90,64 @@ Open `http://127.0.0.1:8081` and sign in. Upload a synthetic invoice for the fir
 docker compose @gstCompose stop
 ```
 
-## CI and test results
+## MVP release verification (10?11 December 2026)
 
-GitHub Actions runs backend and contract tests against disposable PostgreSQL, Redis, and MinIO services. It also builds the frontend and runs Python and npm dependency audits. Both jobs passed on commit `b5da4fb`. Qwen inference was verified separately.
+The `gst-mvp-finalize` candidate adds the Soft UI sign-in/review workspace, browser
+upload, automatic job polling, readable failure messages and explicit retry.
+It retains the existing authenticated API and revision-based approval/export flow.
+The invoice preview preserves its aspect ratio and supports zoom and keyboard scrolling.
+Details are grouped into invoice, vendor, buyer, supply, line-item and total sections.
 
-| Local smoke test | Observed result |
-|---|---|
-| Text-layer PDF | Saved `TEST-001` and total `100` through `pdf-text-v1`. The invoice reached `needs_review`. |
-| Image-only PNG with Docker Qwen | Saved `IMG-A0EB18D8` and total `100`. Unprinted tax fields remained blank. The invoice reached `needs_review` with `PARTIAL_EXTRACTION` in one job attempt. |
-| Approved CSV export | Downloaded and matched the expected synthetic invoice values. |
-| Tally XML generation | The XML API check verified the purchase voucher reference and balanced ledger amounts. Import into TallyPrime is still pending. |
+- Backend and contract suites: **198 passed, 6 subtests passed** on isolated test
+  storage/database resources. Validator statement coverage: **97.91%**; services:
+  **93.03%**; combined: **94.39%**. CI enforces a combined 80% floor.
+- Frontend production build and lint passed.
+- A synthetic PDF completed browser upload ? scan ? `pdf-text-v1` extraction ?
+  correction ? persisted revision ? approval ? CSV and Tally XML downloads on the
+  existing Docker stack. Tally ledger mappings were configured through the owner API.
+- Mixed-invoice and corrupt-PDF jobs failed visibly. Duplicate upload reused the
+  existing invoice. Different invoice numbers cannot be merged and approved, even
+  by correcting a legacy extraction with an invoice-number page conflict.
+- Four small labeled synthetic PDFs scored 38/38 applicable printed fields. This is
+  a supported-template regression result, **not a general accuracy claim**.
+- The saved CPU image sample scored 8/9 applicable fields, omitted unit price and
+  added two unprinted values. Dense-image jobs previously timed out on all three
+  attempts. Failed jobs were retained; no additional long Qwen run was launched.
 
-These are individual smoke-test results. Field-level accuracy and the percentage of invoices needing zero edits require an evaluation set with labeled expected values. The evaluation entry point is `evaluation/score.py`.
+See [the detailed verification report](docs/mvp-finalization.md) and
+[the release checklist](docs/pre-launch-checklist.md) for scope and blockers.
+Actual TallyPrime import and production deployment are **not verified**.
+
+### Repeat local checks
+
+Use a disposable database and bucket, with environment overrides for all backend
+services. Do not run integration tests against customer data: workers and recovery
+helpers can scan all jobs in the configured database.
+
+```powershell
+.\.venv\Scripts\python.exe -m pip install -r backend/requirements-test.txt
+.\.venv\Scripts\python.exe -m coverage run --source=backend/app/services,backend/app/validators -m pytest backend/tests tests -q
+.\.venv\Scripts\python.exe -m coverage report --fail-under=80
+npm.cmd --prefix frontend run build
+npm.cmd --prefix frontend run lint
+```
+
+For the live browser smoke test, start the existing local stack at port 8081 and
+make Playwright plus its Chromium browser available. The test creates a synthetic
+account/workspace and keeps its fixtures, credentials, screenshots and exports only
+under ignored `local-data/mvp-browser/`. It does not delete existing accounts or data.
+
+```powershell
+.\.venv\Scripts\python.exe scripts/generate-smoke-fixtures.py
+# Optional: point to an existing installed Playwright module directory.
+# $env:GST_PLAYWRIGHT_MODULE = 'C:/path/to/node_modules/playwright'
+$env:GST_SMOKE_WIDTH = '1440' # Use 390 to exercise the full workflow at mobile width.
+node scripts/browser-smoke.cjs
+```
+
+The browser smoke test configures synthetic Tally ledger mappings via the owner
+API; it does not create a Tally company or import a voucher. Its timeout-display
+check uses a browser-only fixture and does not start Qwen inference.
 
 ## Security and limitations
 
@@ -109,6 +155,8 @@ These are individual smoke-test results. Field-level accuracy and the percentage
 - Keep `.env`, model tokens, real invoices, and exports out of Git. Store local private files under `local-data/` and use synthetic data for demos.
 - The app flags findings for a reviewer. Check the source invoice before approving and exporting. Avoid claiming GST filing compliance or guaranteed extraction accuracy.
 - One observed Docker image job took about 14 minutes on CPU. That single run is a smoke result. Inference time and accuracy vary by document and hardware.
+- Multi-page sources require a consistent readable invoice number on every extracted page. Conflicting or unconfirmed identities are rejected; upload separate invoices separately.
+- The full manual-entry flow for unreadable invoices and a customer accuracy dashboard remain incomplete. No calibrated field confidence or representative accuracy is claimed.
 - The MVP covers printed invoices. GST portal filing, GSTR-2B matching, and handwritten invoices are outside its scope.
 
 ## Project docs
