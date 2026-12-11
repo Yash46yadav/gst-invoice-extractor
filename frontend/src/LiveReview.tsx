@@ -1,3 +1,6 @@
+import ReviewFields from './ReviewFields'
+import UploadPanel from './UploadPanel'
+import type { UploadBatch } from './UploadPanel'
 import { useEffect, useRef, useState } from 'react'
 import type { FormEvent, ReactNode } from 'react'
 import {
@@ -15,6 +18,7 @@ type Finding = { rule_id: string; path: string; severity: string; message: strin
 type Page = { page_no: number; width: number; height: number }
 type InvoiceDocument = Record<string, unknown>
 type InvoiceDetail = {
+  job_id: string
   status: string
   document: InvoiceDocument | null
   findings: Finding[]
@@ -230,8 +234,18 @@ function SignIn({ onSignIn }: { onSignIn: (session: Session) => void }) {
   }
 
   return (
-    <Shell>
-      <div className="page-heading"><h1>Sign in</h1></div>
+    <main className="signin-screen">
+      <header className="signin-intro">
+        <div className="brand">
+          <span className="brand-icon"><ScanLine size={21} aria-hidden="true" /></span>
+          <div>
+            <span className="brand-name">GST Invoice Extractor</span>
+            <span className="brand-context">Review workspace</span>
+          </div>
+        </div>
+        <div className="page-heading"><h1>Sign in</h1></div>
+      </header>
+      <div className="signin-panel">
       <form className="review glass" onSubmit={signIn}>
         <div className="form-fields">
           <div className="field">
@@ -254,7 +268,8 @@ function SignIn({ onSignIn }: { onSignIn: (session: Session) => void }) {
           </button>
         </footer>
       </form>
-    </Shell>
+      </div>
+    </main>
   )
 }
 
@@ -314,15 +329,8 @@ function PageImage({ path, token, page, zoom }: {
     <img
       src={state.url}
       alt={`Invoice page ${page.page_no}`}
-      width={Math.round(zoom * 4.7)}
-      style={{
-        display: 'block',
-        height: 'auto',
-        aspectRatio: `${page.width} / ${page.height}`,
-        transition: 'width 220ms var(--ease)',
-        background: 'white',
-        boxShadow: '0 12px 22px #27355719',
-      }}
+      className="invoice-page-image"
+      style={{ width: `${zoom}%` }}
       onError={() => setState({ status: 'error', message: 'The preview image could not be displayed.' })}
     />
   )
@@ -354,7 +362,7 @@ function InvoicePreview({ pages, invoicePath, token }: {
         )}
       </header>
 
-      <div className="document-canvas">
+      <div className="document-canvas" role="region" aria-label="Scrollable invoice preview" tabIndex={0}>
         {page ? (
           <PageImage
             key={page.page_no}
@@ -523,6 +531,7 @@ function InvoiceReview({ detail, invoicePath, token, onUpdate }: {
             </button>
           </header>
 
+          <div className="review-scroll" role="region" aria-label="Extracted invoice data" tabIndex={0}>
           {showFindings && (
             <div className="findings">
               {!detail.findings.length && <p>No findings for this extraction.</p>}
@@ -549,18 +558,18 @@ function InvoiceReview({ detail, invoicePath, token, onUpdate }: {
             ))}
           </div>
 
-          <div className="form-fields" key={section}>
-            {!sectionFields.length && <p className="tax-note">No extracted fields in this section.</p>}
-            {sectionFields.map((field) => {
+          <ReviewFields key={section} section={section} fields={sectionFields}
+            renderField={(field) => {
               const issues = detail.findings.filter(({ path }) => path === field.path)
               const fieldId = `field-${field.path}`
 
               return (
                 <div className="field" key={field.path}>
-                  <label htmlFor={fieldId}>{field.label}</label>
+                  <label htmlFor={fieldId}>{field.label.split(' · ').at(-1)}</label>
                   <div className="input-shell">
                     <input
                       id={fieldId}
+                      aria-label={field.label}
                       className="mono"
                       value={field.value ?? ''}
                       readOnly={!canEdit || busy !== null}
@@ -582,20 +591,21 @@ function InvoiceReview({ detail, invoicePath, token, onUpdate }: {
                   )}
                 </div>
               )
-            })}
+            }}
+          />
           </div>
 
           {canEdit && (
-            <footer className="review-footer" style={{ flexWrap: 'wrap' }}>
+            <footer className="review-footer">
               {error ? <p role="alert">{error}</p> : (
                 <p role="status">{notice || (dirty ? 'Unsaved corrections' : `Revision ${detail.base_revision}`)}</p>
               )}
-              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
-                <button type="button" className="save" disabled={!dirty || busy !== null} onClick={save}>
+              <div className="review-actions">
+                <button type="button" className={`save${dirty ? ' save-primary' : ''}`} disabled={!dirty || busy !== null} onClick={save}>
                   {busy === 'save' ? 'Saving…' : 'Save corrections'}
                 </button>
                 {showApprove && (
-                  <button type="button" className="save" disabled={dirty || busy !== null} onClick={approve}>
+                  <button type="button" className="save save-primary" disabled={dirty || busy !== null} onClick={approve}>
                     {busy === 'approve' ? 'Approving…' : 'Approve'}
                   </button>
                 )}
@@ -618,7 +628,51 @@ function InvoiceReview({ detail, invoicePath, token, onUpdate }: {
   )
 }
 
+function JobProgress({ root, jobId, token, onRetry }: {
+  root: string; jobId: string; token: string; onRetry: () => void
+}) {
+  const [job, setJob] = useState<{ status: string; stage: string; extraction_attempts: number;
+    error: { code: string; message: string } | null } | null>(null)
+  const [error, setError] = useState('')
+  const [busy, setBusy] = useState(false)
+  useEffect(() => {
+    const controller = new AbortController()
+    let timer: ReturnType<typeof setTimeout> | undefined
+    async function poll() {
+      try {
+        const result = await request<NonNullable<typeof job>>(`${root}/jobs/${jobId}`, { signal: controller.signal }, token)
+        if (!controller.signal.aborted) {
+          setJob(result)
+          if (['queued', 'processing'].includes(result.status)) timer = setTimeout(poll, 3000)
+        }
+      } catch (failure) {
+        if (!controller.signal.aborted) setError(errorMessage(failure))
+      }
+    }
+    void poll()
+    return () => { controller.abort(); clearTimeout(timer) }
+  }, [root, jobId, token])
+  const retryable = job?.error && ['SCAN_UNAVAILABLE', 'MODEL_INVALID_OUTPUT', 'MODEL_TIMEOUT',
+    'MODEL_OUT_OF_MEMORY', 'MODEL_UNAVAILABLE', 'RENDERER_UNAVAILABLE', 'STORAGE_UNAVAILABLE'].includes(job.error.code)
+  return (
+    <section className="job-progress glass" aria-label="Extraction progress">
+      <h2>{job ? statusLabel(job.status) : 'Loading job…'}</h2>
+      {error && <p role="alert">{error}</p>}
+      {job?.error ? <p role="alert">{job.error.message}</p>
+        : <p role="status">{job ? `${statusLabel(job.stage)}. This page updates automatically.` : 'Checking extraction status.'}</p>}
+      {!!job?.extraction_attempts && <p>Extraction attempts: {job.extraction_attempts}</p>}
+      {retryable && <button type="button" className="save" disabled={busy} onClick={async () => {
+        setBusy(true); setError('')
+        try { await request(`${root}/jobs/${jobId}/retry`, { method: 'POST' }, token); onRetry() }
+        catch (failure) { setError(errorMessage(failure)) }
+        finally { setBusy(false) }
+      }}>{busy ? 'Retrying…' : 'Retry extraction'}</button>}
+    </section>
+  )
+}
+
 function InvoiceViewer({ workspaceId, token }: { workspaceId: string; token: string }) {
+  const [refresh, setRefresh] = useState(0)
   const [page, setPage] = useState<InvoicePage | null>(null)
   const [cursor, setCursor] = useState<string | null>(null)
   const [invoiceId, setInvoiceId] = useState('')
@@ -637,7 +691,7 @@ function InvoiceViewer({ workspaceId, token }: { workspaceId: string; token: str
     request<InvoicePage>(`${root}?${query}`, { signal: controller.signal }, token)
       .then((result) => {
         if (controller.signal.aborted) return
-        const first = result.items[0]?.id ?? ''
+        const first = result.items.find((item) => item.id === selectedId.current)?.id ?? result.items[0]?.id ?? ''
         setPage(result)
         selectedId.current = first
         setInvoiceId(first)
@@ -647,24 +701,34 @@ function InvoiceViewer({ workspaceId, token }: { workspaceId: string; token: str
       })
 
     return () => controller.abort()
-  }, [root, token, cursor])
+  }, [root, token, cursor, refresh])
 
   useEffect(() => {
     if (!invoiceId) return
     const controller = new AbortController()
+    let timer: ReturnType<typeof setTimeout> | undefined
 
-    request<InvoiceDetail>(invoicePath, { signal: controller.signal }, token)
+    function poll() {
+      request<InvoiceDetail>(invoicePath, { signal: controller.signal }, token)
       .then((result) => {
-        if (!controller.signal.aborted && selectedId.current === invoiceId) setDetail(result)
+        if (!controller.signal.aborted && selectedId.current === invoiceId) {
+          setDetail(result)
+          setPage((previous) => previous && ({ ...previous, items: previous.items.map(
+            (item) => item.id === invoiceId ? { ...item, status: result.status } : item,
+          ) }))
+          if (['queued', 'processing'].includes(result.status)) timer = setTimeout(poll, 3000)
+        }
       })
       .catch((error: unknown) => {
         if (!controller.signal.aborted && selectedId.current === invoiceId) {
           setDetailError(errorMessage(error))
         }
       })
+    }
+    poll()
 
-    return () => controller.abort()
-  }, [invoiceId, invoicePath, token])
+    return () => { controller.abort(); clearTimeout(timer) }
+  }, [invoiceId, invoicePath, token, refresh])
 
   function selectInvoice(id: string) {
     if (id === selectedId.current) return
@@ -693,6 +757,8 @@ function InvoiceViewer({ workspaceId, token }: { workspaceId: string; token: str
 
   return (
     <>
+      <UploadPanel upload={(body) => request<UploadBatch>(root, { method: 'POST', body }, token)}
+        onCompleted={() => { selectInvoice(''); setCursor(null); setRefresh((value) => value + 1) }} />
       {listError && <p role="alert" className="field-hint">{listError}</p>}
       {!page && !listError && <p role="status">Loading invoices…</p>}
       {page && (
@@ -714,9 +780,16 @@ function InvoiceViewer({ workspaceId, token }: { workspaceId: string; token: str
           )}
         </div>
       )}
+      {page && !page.items.length && (
+        <p role="status">No invoices to review in this workspace.</p>
+      )}
       {detailError && <p role="alert" className="field-hint">{detailError}</p>}
       {invoiceId && !detail && !detailError && <p role="status">Loading invoice…</p>}
-      {detail && (
+      {detail && !detail.document && (
+        <JobProgress key={`${invoiceId}-${detail.status}`} root={`/workspaces/${encodeURIComponent(workspaceId)}`} jobId={detail.job_id}
+          token={token} onRetry={() => setRefresh((value) => value + 1)} />
+      )}
+      {detail?.document && (
         <InvoiceReview
           key={invoiceId}
           detail={detail}
@@ -753,6 +826,7 @@ export default function LiveReview() {
           </select>
         </label>
       </div>
+      {!workspaceId && <p role="status">No workspaces are available for this account.</p>}
       {workspaceId && (
         <InvoiceViewer key={workspaceId} workspaceId={workspaceId} token={session.access_token} />
       )}

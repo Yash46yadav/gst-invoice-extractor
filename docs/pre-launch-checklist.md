@@ -1,29 +1,41 @@
 # Pre-launch checklist
 
-## Verified locally or in CI
+Release evidence: [MVP finalization verification](mvp-finalization.md), 10–11 December 2026.
+Historical CI at `b5da4fb` is not treated as verification of this candidate.
 
-- [x] GitHub Actions backend, frontend, and dependency audit steps passed on `b5da4fb`.
-- [x] Text-layer PDF extracted the expected invoice number and total.
-- [x] Image-only PNG reached review through Docker Qwen on CPU with BF16.
-- [x] Workspace access boundaries and safe error responses exercised.
-- [x] Approval blocks invalid data and rejects a stale review revision.
-- [x] Approved CSV export and Tally XML generation verified with synthetic data.
-- [x] Invoice deletion completed through the scheduler in a local test.
+## Verified on the local candidate
 
-## Verify against the release candidate
+- [x] Backend/contract suites: 198 tests and 6 subtests passed.
+- [x] Validator coverage 97.91%, service coverage 93.03%, combined 94.39%; CI floor 80%.
+- [x] Frontend production build and lint passed.
+- [x] Supported PDF table regression, unsupported layouts and MRP/unit-price separation.
+- [x] Verified real split PDFs remain separate and pass invoice contracts.
+- [x] Mixed invoice identities cannot silently become an approved/exported record.
+- [x] Printed labeled HSN and taxes covered without inventing absent values.
+- [x] Synthetic browser upload ? scan ? extract ? correct ? save ? approve ? CSV/XML.
+- [x] Preview/zoom, finding-to-field focus and correction persistence checked.
+- [x] Responsive layouts at 1440/1280/768/390/320px; no page-level horizontal overflow.
+- [x] Duplicate handling, corrupt-file and mixed-invoice failure messages checked.
+- [x] Upload limits, authorization boundaries, stale revisions and deletion suites pass.
+- [x] Four labeled PDF regressions evaluated; saved image prediction scored separately.
+- [x] Failed Qwen jobs retained and documented, not omitted from the report.
+- [x] Synthetic Tally XML parses and ledger amounts balance to zero.
 
-- [ ] Follow the root README from a clean checkout and confirm `/ready` returns `ready`.
-- [ ] Upload, review, correct, approve, and export one complete synthetic invoice through the UI.
-- [ ] Confirm upload limits, corrupt-file errors, duplicate handling, and the manual-entry path.
-- [ ] Import a generated purchase voucher into a disposable TallyPrime company and check the reference, date, supplier, GST ledgers, and total.
-- [ ] Run a labeled evaluation set with printed English and Hindi-English documents. Record field-level accuracy, zero-edit rate, and extraction time.
-- [ ] Measure validator and service coverage against the 80% target.
+## Remaining release gates
 
-## Verify before granting real users access
+- [ ] Repeat setup from a clean checkout and verify `/ready`; current checks use the existing stack.
+- [ ] Implement and verify complete manual entry/new line items for unreadable or failed sources.
+- [ ] Import XML into a disposable TallyPrime company and check reference, date, supplier, taxes and total.
+- [ ] Evaluate a representative held-out English/Hindi-English vendor/template cohort, including failures.
+- [ ] Establish human-verified metrics provenance before shipping an accuracy dashboard.
+- [ ] Verify the pushed candidate's GitHub Actions result (see completion report).
 
-- [ ] Configure HTTPS and secure production cookies. Confirm private storage encryption and short-lived preview access.
-- [ ] Confirm secrets come from the deployment environment and logs omit invoice contents, GSTINs, amounts, and credentials.
-- [ ] Verify workspace isolation, deletion of invoice and account objects, and the intended retention policy for backups and training data.
-- [ ] Test backup restoration and recovery from a worker restart with a job in progress.
-- [ ] Document who can access saved corrections and whether they may be used for training.
-- [ ] Describe the product as invoice extraction and review software. Keep filing and GST compliance claims out of release copy.
+## Before granting production users access
+
+- [ ] Verify a real production deployment; no production target/access is configured for this check.
+- [ ] Configure HTTPS, secure cookies, private storage encryption and short-lived preview access.
+- [ ] Confirm environment-managed secrets and redacted logs in production.
+- [ ] Confirm retention rules for invoices, backups, corrections and any training use.
+- [ ] Test backup restoration and worker recovery with an in-progress job.
+- [ ] Define authorized access to saved corrections and document any training consent.
+- [x] Describe the product as extraction/review software, without filing or compliance guarantees.

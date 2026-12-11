@@ -1,0 +1,344 @@
+.workspace {
+  --review-space: 8px;
+  --review-gap: calc(3 * var(--review-space));
+  --review-pad: calc(2 * var(--review-space));
+  --review-viewport: calc(100dvh - 32px);
+  max-inline-size: 1600px;
+  margin-inline: auto;
+  padding: 16px clamp(16px, 3vw, 40px) 32px;
+}
+
+.workspace .topbar {
+  padding: 12px 16px;
+  gap: 16px;
+}
+
+.workspace > .section-switch {
+  margin-block: 16px;
+  gap: 8px;
+  padding: 8px;
+}
+
+.workspace .page-heading {
+  margin-block: 16px;
+  gap: 8px 16px;
+  flex-wrap: wrap;
+}
+
+.workspace .page-heading h1 {
+  min-inline-size: 0;
+  margin: 0;
+  font-size: clamp(24px, 3vw, 32px);
+  overflow-wrap: anywhere;
+}
+
+.workspace .review-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 45fr) minmax(0, 55fr);
+  gap: var(--review-gap);
+  align-items: start;
+}
+
+.workspace .review-layout > :is(.preview, .review) {
+  min-inline-size: 0;
+  min-block-size: 0;
+}
+
+.workspace .review-layout > .preview {
+  position: sticky;
+  inset-block-start: 16px;
+  max-block-size: var(--review-viewport);
+}
+
+.workspace .review-layout > .review {
+  max-block-size: var(--review-viewport);
+}
+
+.workspace .review-layout .panel-heading,
+.workspace .review-layout .preview-footer {
+  min-block-size: 0;
+  padding: var(--review-pad);
+  gap: 8px 16px;
+  flex: none;
+}
+
+.workspace .review-layout .panel-heading > div:first-child {
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
+}
+
+.workspace .review-layout :is(.zoom, .section-switch) {
+  gap: 8px;
+}
+
+.workspace .document-canvas {
+  display: block;
+  block-size: min(54dvh, 560px);
+  min-block-size: 0;
+  max-block-size: none;
+  flex: 0 1 auto;
+  margin: 0 var(--review-pad);
+  padding: var(--review-pad);
+  overflow: auto;
+}
+
+.workspace .preview > .document-canvas:last-child {
+  margin-block-end: var(--review-pad);
+}
+
+.workspace .invoice-page-image {
+  display: block;
+  block-size: auto;
+  max-inline-size: none;
+  margin-inline: auto;
+  background: var(--paper);
+  box-shadow: 4px 8px 16px var(--shade);
+}
+
+.workspace .document-canvas .paper {
+  inline-size: min(100%, 360px);
+  min-block-size: 0;
+  margin-inline: auto;
+  padding: 24px;
+}
+
+.workspace .document-canvas .paper-title {
+  margin: 8px 0;
+}
+
+.workspace .review-scroll {
+  min-inline-size: 0;
+  min-block-size: 0;
+  flex: 1 1 auto;
+  overflow: auto;
+  padding: 8px var(--review-pad) var(--review-pad);
+  scroll-padding-block: 16px;
+}
+
+.workspace .review-scroll :is(.section-switch, .findings) {
+  margin: 0 0 16px;
+}
+
+.workspace .review-field-groups {
+  display: grid;
+  gap: 16px;
+}
+
+.workspace .review-field-group {
+  min-inline-size: 0;
+  margin: 0;
+  padding: 8px 16px 16px;
+  border: 1px solid var(--line);
+  border-radius: var(--control-radius);
+}
+
+.workspace .review-field-group legend {
+  padding-inline: 8px;
+  color: var(--ink);
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.workspace .review-field-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+}
+
+.workspace .review-field-cell,
+.workspace .review-field-cell .input-shell {
+  min-inline-size: 0;
+}
+
+.workspace .review-scroll .field label,
+.workspace .review-scroll .field-hint {
+  overflow-wrap: anywhere;
+}
+
+.workspace .review-scroll .input-shell input {
+  min-block-size: 44px;
+  min-inline-size: 0;
+  padding-inline: 12px;
+  font-size: 14px;
+}
+
+.workspace .review-scroll .field:focus-within {
+  scroll-margin-block: 8px;
+}
+
+.workspace .review-table-scroll {
+  max-inline-size: 100%;
+  overflow: auto;
+  padding: 8px;
+  border: 1px solid var(--line);
+  border-radius: var(--control-radius);
+}
+
+.workspace .review-items-table {
+  inline-size: 100%;
+  border-collapse: separate;
+  border-spacing: 0;
+  text-align: start;
+}
+
+.workspace .review-items-table :is(th, td) {
+  padding: 8px;
+  vertical-align: top;
+  text-align: start;
+}
+
+.workspace .review-items-table th {
+  color: var(--ink);
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.workspace .review-items-table td {
+  min-inline-size: 120px;
+}
+
+.workspace .review-items-table td .field > label {
+  position: absolute;
+  inline-size: 1px;
+  block-size: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+.workspace .review-items-table tr + tr > * {
+  border-block-start: 1px solid var(--line);
+}
+
+.workspace .review-section-empty {
+  padding: 8px;
+}
+
+.workspace .review-layout .review-footer {
+  flex: none;
+  justify-content: space-between;
+  gap: 8px 16px;
+  padding: var(--review-pad);
+  border-block-start: 1px solid var(--line);
+}
+
+.workspace .review-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  min-inline-size: 0;
+}
+
+.workspace .review-actions .save {
+  max-inline-size: 100%;
+  white-space: normal;
+}
+
+.workspace .review-actions .save-primary:not(:disabled) {
+  background: var(--primary);
+  color: #2b211b;
+  border-color: transparent;
+}
+
+@media (max-width: 960px), (max-height: 600px) {
+  .workspace .review-layout {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .workspace .review-layout > :is(.preview, .review) {
+    position: static;
+    max-block-size: none;
+  }
+
+  .workspace .review-scroll {
+    overflow: visible;
+  }
+}
+
+@media (max-width: 560px) {
+  .workspace {
+    --review-gap: 16px;
+    --review-pad: 12px;
+    padding-inline: 16px;
+  }
+
+  .workspace .review-layout :is(.panel-heading, .review-footer) {
+    flex-wrap: wrap;
+  }
+
+  .workspace .review-field-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .workspace .review-field-group {
+    padding-inline: 12px;
+  }
+
+  .workspace .document-canvas {
+    block-size: min(48dvh, 400px);
+  }
+}
+/* Dense workspace rhythm; sign-in intentionally uses its own layout. */
+.workspace { --gap: 16px; --panel-radius: 24px; --review-pad: 16px; padding-inline: 24px; }
+.workspace .topbar { padding: 16px; }
+.workspace > .section-switch { display: inline-flex; vertical-align: top; margin: 16px 16px 0 0; max-width: 100%; }
+.workspace .review-layout > .review { max-block-size: min(800px, var(--review-viewport)); }
+.workspace .document-canvas { block-size: min(64dvh, 680px); border: 1px solid var(--line); scrollbar-gutter: stable; }
+.workspace .invoice-page-image { height: auto; object-fit: contain; }
+.workspace .document-canvas .demo-paper { inline-size: auto; min-width: 280px; min-height: 400px; }
+.workspace .document-canvas > .paper:not(.demo-paper) { padding: 24px; }
+.workspace .review-scroll { scrollbar-gutter: stable; }
+.workspace .review-scroll > .form-fields { padding: 8px 0; gap: 16px; }
+.workspace .review-field-group { background: var(--surface); }
+.workspace .review-field-grid { align-items: start; }
+.workspace .review-scroll .field label { text-transform: none; letter-spacing: 0; font-size: 12px; line-height: 1.5; color: var(--muted); }
+.workspace .review-scroll .input-shell input { font-family: inherit; font-variant-numeric: tabular-nums; border-color: var(--line); }
+.workspace .review-scroll .input-shell input[aria-invalid='true'] { border-color: var(--error); }
+.workspace .review-scroll .input-shell input:read-only { color: var(--muted); }
+.workspace .review-items-table td { min-inline-size: 144px; }
+.workspace .review-items-table td:has(input[aria-label$='Description']) { min-inline-size: 240px; }
+.workspace .review-items-table thead th { padding-block: 16px; background: var(--recess); border-bottom: 1px solid var(--line); }
+.workspace .review-items-table tbody th { font-variant-numeric: tabular-nums; }
+.workspace .review-table-scroll { background: var(--recess); }
+.workspace .review-actions .save-primary:not(:disabled) { color: var(--ink); }
+.workspace .save:not(:disabled):active { box-shadow: var(--inset); }
+.workspace > p:is([role='alert'], [role='status']),
+.workspace .review-section-empty { padding: 24px; margin-block: 16px; border: 1px solid var(--line); border-radius: var(--control-radius); background: var(--recess); line-height: 1.6; }
+.workspace .zoom button { min-width: 40px; min-height: 40px; }
+@media (max-width: 960px), (max-height: 600px) {
+  .workspace .review-layout > .review { max-block-size: none; }
+  .workspace .review-scroll { scrollbar-gutter: auto; }
+}
+@media (max-width: 560px) {
+  .workspace { padding: 16px; --review-pad: 16px; }
+  .workspace .review-field-group { padding-inline: 16px; }
+  .workspace .review-scroll .input-shell input { font-size: 16px; }
+  .workspace .document-canvas { block-size: min(56dvh, 480px); padding: 8px; }
+  .workspace .review-layout .section-switch { gap: 8px; }
+  .workspace .review-layout .section-switch button { padding-inline: 12px; }
+  .workspace .review-actions { width: 100%; }
+  .workspace .review-actions .save { flex: 1 1 auto; }
+}
+.workspace :is(.review-field-groups, .review-table-scroll) { min-inline-size: 0; }
+.workspace .review-table-scroll, .workspace .review-items-table .field { position: relative; }
+/* Fit short landscape invoices without an empty fixed-height canvas. */
+.workspace .document-canvas { block-size: auto; max-block-size: min(64dvh, 680px); }
+.workspace .document-canvas:has(> :is(.field, [role='status'])) { padding: 24px; }
+@media (min-width: 961px) and (min-height: 601px) {
+  .workspace .review-layout > .review { max-block-size: max(360px, calc(100dvh - 264px)); }
+  .workspace .document-canvas { max-block-size: max(240px, calc(100dvh - 360px)); }
+}
+@media (max-width: 560px) {
+  .workspace .document-canvas { max-block-size: min(56dvh, 480px); }
+}
+.workspace .upload-panel { display: flex; align-items: center; flex-wrap: wrap; gap: 16px; padding: 16px; margin-block: 16px; border-radius: 24px; }
+.workspace .upload-panel .field { flex: 1 1 320px; }
+.workspace .upload-panel input { width: 100%; min-width: 0; color: var(--ink); }
+.workspace .upload-panel input::file-selector-button { padding: 8px 16px; margin-right: 8px; border: 1px solid var(--line); border-radius: var(--control-radius); color: var(--ink); background: var(--surface); font: inherit; cursor: pointer; }
+.workspace .upload-panel :is(ul, [role='alert']) { flex-basis: 100%; margin: 0; overflow-wrap: anywhere; }
+.workspace .upload-panel .save-primary:not(:disabled) { background: var(--primary); color: var(--ink); }
+.workspace .job-progress { padding: 24px; margin-block: 16px; border-radius: 24px; display: grid; gap: 16px; }
+.workspace .job-progress .save { justify-self: start; }
+@media (min-width: 961px) and (min-height: 601px) {
+  .workspace .review-layout > .review { max-block-size: max(360px, calc(100dvh - 408px)); }
+}
